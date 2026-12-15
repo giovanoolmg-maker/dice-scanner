@@ -1,0 +1,2 @@
+# dice-scanner
+Detect dots 
