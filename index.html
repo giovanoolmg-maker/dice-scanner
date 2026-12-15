@@ -6,9 +6,7 @@
 <title>Dice Scanner</title>
 
 <style>
-* {
-  box-sizing: border-box;
-}
+* { box-sizing: border-box; }
 
 body {
   margin: 0;
@@ -19,10 +17,7 @@ body {
   text-align: center;
 }
 
-h1 {
-  font-size: 27px;
-  margin: 12px 0;
-}
+h1 { font-size: 27px; margin: 12px 0; }
 
 #estado {
   color: #fbbf24;
@@ -69,20 +64,14 @@ button {
   color: white;
 }
 
-#detener {
-  background: #dc3545;
-}
-
-video {
-  display: none;
-}
+#detener { background: #dc3545; }
+video { display: none; }
 </style>
 </head>
 
 <body>
 
 <h1>DICE SCANNER</h1>
-
 <p>Enfoca los cuatro dados con tu cámara.</p>
 
 <div id="estado">Cámara apagada</div>
@@ -95,7 +84,6 @@ video {
 <button id="detener">DETENER</button>
 
 <div id="dados">Dados: -- + -- + -- + --</div>
-
 <div id="resultado">--</div>
 
 <video id="video" autoplay playsinline muted></video>
@@ -119,7 +107,9 @@ let ultimoProceso = 0;
 const INTERVALO = 120;
 const MAX_DIMENSION = 640;
 
-// Buscar componentes conectados en una máscara.
+
+// COMPONENTES CONECTADOS
+
 function encontrarComponentes(
   mascara, ancho, alto, x0, y0, x1, y1
 ) {
@@ -139,10 +129,8 @@ function encontrarComponentes(
       let tope = 0;
       let area = 0;
 
-      let minX = x;
-      let maxX = x;
-      let minY = y;
-      let maxY = y;
+      let minX = x, maxX = x;
+      let minY = y, maxY = y;
 
       visitado[inicio] = 1;
       pila[tope++] = inicio;
@@ -150,7 +138,6 @@ function encontrarComponentes(
       while (tope > 0) {
 
         const pos = pila[--tope];
-
         const px = pos % ancho;
         const py = Math.floor(pos / ancho);
 
@@ -161,7 +148,6 @@ function encontrarComponentes(
         minY = Math.min(minY, py);
         maxY = Math.max(maxY, py);
 
-        // Revisar vecinos en ocho direcciones.
         for (let dy = -1; dy <= 1; dy++) {
           for (let dx = -1; dx <= 1; dx++) {
 
@@ -190,7 +176,7 @@ function encontrarComponentes(
         y: minY,
         w: maxX - minX + 1,
         h: maxY - minY + 1,
-        area: area
+        area
       });
     }
   }
@@ -198,7 +184,9 @@ function encontrarComponentes(
   return componentes;
 }
 
-// Detectar las cuatro superficies blancas.
+
+// DETECTAR LOS CUATRO DADOS
+
 function detectarDados(datos, ancho, alto) {
 
   const mascara = new Uint8Array(ancho * alto);
@@ -238,12 +226,14 @@ function detectarDados(datos, ancho, alto) {
     );
   });
 
-  candidatos.sort((a,b) => b.area - a.area);
+  candidatos.sort((a, b) => b.area - a.area);
 
-  return candidatos.slice(0,4);
+  return candidatos.slice(0, 4);
 }
 
-// Contar los puntos negros dentro de un dado.
+
+// NUEVO DETECTOR ADAPTATIVO DE PUNTOS
+
 function contarPuntos(datos, ancho, dado) {
 
   const margenX = Math.round(dado.w * 0.13);
@@ -251,28 +241,82 @@ function contarPuntos(datos, ancho, dado) {
 
   const x0 = dado.x + margenX;
   const y0 = dado.y + margenY;
-
   const x1 = dado.x + dado.w - margenX;
   const y1 = dado.y + dado.h - margenY;
 
   const w = x1 - x0;
   const h = y1 - y0;
 
-  const mascara = new Uint8Array(w * h);
+  const total = w * h;
 
-  // Crear una máscara exclusivamente para los puntos oscuros.
+  const brillo = new Float32Array(total);
+  const saturacion = new Uint8Array(total);
+
+  const referenciasBlancas = [];
+
+  // Medir la iluminación dentro del dado.
+
   for (let y = 0; y < h; y++) {
     for (let x = 0; x < w; x++) {
 
       const original = ((y + y0) * ancho + x + x0) * 4;
-
       const r = datos[original];
       const g = datos[original + 1];
       const b = datos[original + 2];
 
-      if (Math.max(r,g,b) < 100) {
-        mascara[y*w+x] = 1;
+      const maximo = Math.max(r, g, b);
+      const minimo = Math.min(r, g, b);
+
+      const luminancia =
+        0.299 * r + 0.587 * g + 0.114 * b;
+
+      const indice = y * w + x;
+
+      brillo[indice] = luminancia;
+      saturacion[indice] = maximo - minimo;
+
+      // Tomar como referencia los píxeles claros y poco coloreados.
+      if (
+        luminancia > 110 &&
+        maximo - minimo < 60
+      ) {
+        referenciasBlancas.push(luminancia);
       }
+    }
+  }
+
+  // Si no hay suficiente información, no inventar un resultado.
+  if (referenciasBlancas.length < total * 0.10) {
+    return 0;
+  }
+
+  referenciasBlancas.sort((a, b) => a - b);
+
+  // Estimar el blanco real del dado.
+  const posicion = Math.floor(
+    referenciasBlancas.length * 0.75
+  );
+
+  const blanco = referenciasBlancas[
+    Math.min(posicion, referenciasBlancas.length - 1)
+  ];
+
+  // Umbral adaptable a la iluminación.
+  const umbral = Math.max(
+    85,
+    Math.min(190, blanco * 0.76)
+  );
+
+  const mascara = new Uint8Array(total);
+
+  // Identificar píxeles oscuros y poco saturados.
+  for (let i = 0; i < total; i++) {
+
+    if (
+      brillo[i] < umbral &&
+      saturacion[i] < 65
+    ) {
+      mascara[i] = 1;
     }
   }
 
@@ -284,16 +328,17 @@ function contarPuntos(datos, ancho, dado) {
 
   for (const c of componentes) {
 
-    const proporcion = c.area / (w*h);
+    const proporcion = c.area / total;
     const aspecto = c.w / c.h;
-    const ocupacion = c.area / (c.w*c.h);
+    const ocupacion = c.area / (c.w * c.h);
 
+    // Filtrar manchas, bordes y ruido.
     if (
-      proporcion > 0.001 &&
+      c.area >= Math.max(5, total * 0.001) &&
       proporcion < 0.12 &&
       aspecto > 0.55 &&
       aspecto < 1.80 &&
-      ocupacion > 0.48
+      ocupacion > 0.40
     ) {
       puntos++;
     }
@@ -302,7 +347,9 @@ function contarPuntos(datos, ancho, dado) {
   return puntos;
 }
 
-// Procesamiento de cada imagen.
+
+// ANALIZAR IMAGEN
+
 function analizar() {
 
   const ancho = canvas.width;
@@ -318,60 +365,67 @@ function analizar() {
     imagen.data, ancho, alto
   );
 
-  dadosDetectados.sort((a,b) => {
-    const centroA = a.y + a.h/2;
-    const centroB = b.y + b.h/2;
+  dadosDetectados.sort((a, b) => {
 
-    if (Math.abs(centroA-centroB) < alto*0.15) {
-      return a.x-b.x;
+    const centroA = a.y + a.h / 2;
+    const centroB = b.y + b.h / 2;
+
+    if (Math.abs(centroA - centroB) < alto * 0.15) {
+      return a.x - b.x;
     }
 
-    return centroA-centroB;
+    return centroA - centroB;
   });
 
   const valores = dadosDetectados.map(d =>
     contarPuntos(imagen.data, ancho, d)
   );
 
-  // Dibujar los cuatro límites.
+  // Dibujar límites y resultados.
+
   for (let i = 0; i < dadosDetectados.length; i++) {
 
     const d = dadosDetectados[i];
 
     ctx.strokeStyle = "#00ff88";
     ctx.lineWidth = 4;
-
-    ctx.strokeRect(d.x,d.y,d.w,d.h);
+    ctx.strokeRect(d.x, d.y, d.w, d.h);
 
     ctx.fillStyle = "#00ff88";
     ctx.font = "bold 28px Arial";
 
-    ctx.fillText(
-      valores[i],
-      d.x + 8,
-      d.y + 30
-    );
+    const valor = valores[i] >= 1 && valores[i] <= 6
+      ? valores[i]
+      : "?";
+
+    ctx.fillText(valor, d.x + 8, d.y + 30);
   }
 
-  // Mostrar suma solamente si los cuatro son válidos.
+  // Mostrar suma únicamente con cuatro valores válidos.
+
   if (
     valores.length === 4 &&
-    valores.every(v => Number.isInteger(v) &&
-      v >= 1 && v <= 6)
+    valores.every(v =>
+      Number.isInteger(v) && v >= 1 && v <= 6
+    )
   ) {
 
-    const suma = valores.reduce((a,b) => a+b,0);
+    const suma = valores.reduce((a, b) => a + b, 0);
 
     dados.textContent =
       "Dados: " + valores.join(" + ");
 
     resultado.textContent = suma;
-
     estado.textContent = "CUATRO DADOS DETECTADOS";
 
   } else {
 
-    dados.textContent = "Buscando los cuatro dados...";
+    dados.textContent =
+      "Dados: " +
+      valores.map(v =>
+        v >= 1 && v <= 6 ? v : "?"
+      ).join(" + ");
+
     resultado.textContent = "--";
 
     estado.textContent =
@@ -379,7 +433,9 @@ function analizar() {
   }
 }
 
-// Bucle de procesamiento.
+
+// BUCLE DE PROCESAMIENTO
+
 function bucle() {
 
   if (!activo) return;
@@ -402,7 +458,9 @@ function bucle() {
   }
 }
 
-// Activar cámara.
+
+// ACTIVAR CÁMARA
+
 document.getElementById("iniciar").onclick =
 async function() {
 
@@ -435,6 +493,7 @@ async function() {
     canvas.height = Math.round(video.videoHeight * escala);
 
     activo = true;
+    ultimoProceso = 0;
 
     estado.textContent = "Cámara activada";
 
@@ -444,11 +503,12 @@ async function() {
 
     estado.textContent =
       "No se pudo activar la cámara: " + error.message;
-
   }
 };
 
-// Detener cámara.
+
+// DETENER CÁMARA
+
 document.getElementById("detener").onclick = function() {
 
   activo = false;
@@ -467,6 +527,5 @@ document.getElementById("detener").onclick = function() {
 };
 
 </script>
-
 </body>
 </html>
